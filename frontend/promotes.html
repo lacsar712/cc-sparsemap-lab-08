@@ -20,13 +20,34 @@
     <header class="sm-head">
       <h1>升正放行</h1>
       <p class="muted">卷册登记 → 区段分配 → 打洞回收 → 区段日志提交 → 校验扫描 → 快照钉 → 升正放行</p>
-      <p>这一页登记「升正放行」。表里能看到当前状态，映射员可以写入；只读账号按钮是灰的。</p>
+      <p>这一页登记「升正放行」。草稿卷签<strong>禁止当作已映射</strong>触碰升正写口：详情页共读冒升拒因，放行按钮灰死；同键双席抢升由后端串行化，主行不得双落。</p>
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+    <div id="traffic-health-bar" class="traffic-bar traffic-pending" data-state="pending">切流健康条 · 检测中…</div>
     <section class="card">
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
+    </section>
+    <section class="card card-guard" id="promo-detail-card" data-testid="promotes-detail">
+      <div class="card-head">
+        <h2>升正放行详情 · 冒升拒因</h2>
+        <div class="row">
+          <label>卷册 / 快照 / 放行键<input id="detail-ref" value="VOL-DRAFT" /></label>
+          <button type="button" id="btn-detail">读取详情</button>
+        </div>
+      </div>
+      <div id="detail-lamp" class="guard-lamp"></div>
+      <div id="detail-reject" class="reject-box" data-testid="promo-reject" aria-live="polite">
+        <strong>冒升拒因：</strong><span id="promo-reject-reason">加载中…</span>
+      </div>
+      <div id="detail-banner"></div>
+      <div id="detail-checks"></div>
+      <div class="row detail-actions">
+        <button type="button" id="btn-promote-now" class="btn-primary-go" disabled>执行升正放行（已升正）</button>
+        <span id="detail-write-state" class="muted">写口状态读取中…</span>
+      </div>
+      <div id="reconcile-box" class="reconcile-box" data-testid="promotes-reconcile">对账加载中…</div>
     </section>
     <section class="card">
       <h2>写入本工序</h2>
@@ -37,7 +58,7 @@
 <label>放行说明<input name='gate_note' type='text' required /></label>
 <label>当前状态<select name='status'><option>草稿</option><option>待放行</option><option>已升正</option><option>阻断</option></select></label>
 <label>备注<input name='note' type='text'  /></label>
-        <button type="submit" data-write-only>提交写入</button>
+        <button type="submit" id="promo-submit" data-write-only>提交写入</button>
       </form>
     </section>
     <section class="card">

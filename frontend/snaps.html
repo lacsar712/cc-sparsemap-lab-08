@@ -20,13 +20,25 @@
     <header class="sm-head">
       <h1>快照钉</h1>
       <p class="muted">卷册登记 → 区段分配 → 打洞回收 → 区段日志提交 → 校验扫描 → 快照钉 → 升正放行</p>
-      <p>这一页登记「快照钉」。表里能看到当前状态，映射员可以写入；只读账号按钮是灰的。</p>
+      <p>这一页登记「快照钉」。策略卡片按卷册主档裁决验签：草稿卷的已钉快照只是<strong>草稿影子签</strong>，不得提前画「已映射齐套」验签勾。</p>
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+    <div id="traffic-health-bar" class="traffic-bar traffic-pending" data-state="pending">切流健康条 · 检测中…</div>
     <section class="card">
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
+    </section>
+    <section class="card card-policy" id="policy-card-wrap" data-testid="snaps-policy-card">
+      <div class="card-head">
+        <h2>快照钉策略卡片 · 验签对账</h2>
+        <div class="row">
+          <label>卷册 / 快照键<input id="policy-ref" value="VOL-DRAFT" /></label>
+          <button type="button" id="btn-policy">对账</button>
+        </div>
+      </div>
+      <div id="policy-card"></div>
+      <div id="reconcile-box" class="reconcile-box" data-testid="snaps-reconcile">对账加载中…</div>
     </section>
     <section class="card">
       <h2>写入本工序</h2>

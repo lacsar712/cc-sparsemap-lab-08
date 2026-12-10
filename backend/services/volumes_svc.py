@@ -81,6 +81,23 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     return item
 
 
+def complete_mapping(item_id: int, actor: str) -> dict[str, Any]:
+    """草稿升映射：卷册主档从「草稿」收口为「已登记」。
+
+    完成后该键三面灯互斥翻成可推进绿灯，旧的冒升意图由 draft_guard
+    按主档现行状态自动判定熄灭（历史放行签保留对账，不物理删除）。
+    """
+    old = get_item(item_id)
+    if not old:
+        raise ValueError("记录不存在")
+    if str(old.get("status") or "") != "草稿":
+        # 已脱离草稿：幂等返回当前行，不允许把正式卷再写回草稿。
+        return old
+    item = update_status(item_id, "已登记", actor)
+    audit("volume_book", item_id, "map_complete", "草稿升映射完成：" + str(old.get("vol_code") or ""), actor)
+    return item
+
+
 def summarize() -> dict[str, Any]:
     rows = list_items(500)
     by: dict[str, int] = {}

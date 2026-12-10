@@ -118,12 +118,27 @@ CREATE TABLE IF NOT EXISTS audit_log(
   actor TEXT,
   created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS app_session(
+  token TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at TEXT,
+  expires_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_extent_vol ON extent_alloc(vol_code);
 CREATE INDEX IF NOT EXISTS idx_punch_ext ON punch_hole(ext_code);
 CREATE INDEX IF NOT EXISTS idx_journal_vol ON extent_journal(vol_code);
 CREATE INDEX IF NOT EXISTS idx_scrub_ext ON scrub_scan(ext_code);
 CREATE INDEX IF NOT EXISTS idx_snap_vol ON snap_pin(vol_code);
+CREATE INDEX IF NOT EXISTS idx_promote_snap ON promote_sign(snap_code);
 """
+
+# 升正主行防双落：同一快照最多只有一条「已升正」主行。
+# 草稿键在写口就被挡住，正常数据不会触发；这是争用抢升的数据库层兜底。
+UNIQUE_ACTIVE_PROMOTE_INDEX = (
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_promote_one_active "
+    "ON promote_sign(snap_code) WHERE status='已升正'"
+)
 
 
 class _Conn:
@@ -149,12 +164,23 @@ def connect() -> _Conn:
     folder.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(folder / "sparsemap.sqlite3", timeout=5)
     conn.row_factory = sqlite3.Row
+    # 多席并发抢升时，写事务在库层串行等待而不是立刻 database is locked。
+    conn.execute("PRAGMA busy_timeout=5000")
     return _Conn(conn)
 
 
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+    # 部分唯一索引单独建：若历史库里已有双落脏数据，不让启动崩掉，
+    # 应用层按键锁 + 事务仍会串行化新写入；对账接口会把双落报出来。
+    try:
+        with connect() as conn:
+            conn.execute(UNIQUE_ACTIVE_PROMOTE_INDEX)
+    except sqlite3.IntegrityError:
+        pass
+    except sqlite3.OperationalError:
+        pass
 
 
 def audit(table: str, row_id: int, action: str, detail: str, actor: str) -> None:

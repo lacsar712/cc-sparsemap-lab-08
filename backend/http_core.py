@@ -7,7 +7,7 @@ import os
 from importlib import import_module
 from pathlib import Path
 
-from auth import ensure_users, login, user_of
+from auth import ensure_users, login, logout as auth_logout, user_of
 from db import ensure_db
 from seed import seed_data
 from services import API_MAP, FIRST_PAGE, GATE_MOD
@@ -91,7 +91,15 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         st, raw, ct = json_bytes({"ok": True, "user": user_of(token), "token": token})
         return st, raw, ct, (COOKIE, token), None, None
     if method == "POST" and path == "/api/logout":
+        try:
+            auth_logout((cookies or {}).get(COOKIE))
+        except Exception:
+            pass
         return json_bytes({"ok": True}) + (None, COOKIE, None)
+    if method == "GET" and path in ("/api/health", "/healthz", "/health"):
+        from services.draft_guard import health as guard_health
+        data = guard_health()
+        return json_bytes(data, 200 if data.get("ok") else 503) + (None, None, None)
     if method == "GET" and path == "/api/me":
         try:
             user = require_login(req)
@@ -127,6 +135,21 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         except PermissionError as exc:
             return _denied(exc)
         return json_bytes(gate.board()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/draft-guard":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.draft_guard import guard_for_ref
+        data = guard_for_ref(str(req.query.get("ref") or ""))
+        return json_bytes(data) + (None, None, None)
+    if method == "GET" and path == "/api/gate/reconcile":
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.draft_guard import reconcile
+        return json_bytes(reconcile()) + (None, None, None)
     if method == "POST" and path == "/api/gate/probe":
         try:
             require_login(req)

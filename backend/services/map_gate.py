@@ -7,6 +7,7 @@ from typing import Any
 
 from services.map_core import flags_from_rows, pin_digest, probe_payload, promote_gate
 from services.span_ledger import live_used
+from services.draft_guard import guard_for_volume
 
 CHAIN = "卷册登记 → 区段分配 → 打洞回收 → 区段日志提交 → 校验扫描 → 快照钉 → 升正放行"
 BAD_STATUS = {"未对齐", "越界", "重叠", "校验不符", "阻断", "失败"}
@@ -76,6 +77,7 @@ def snapshot(ref: str = "") -> dict[str, Any]:
     digest = ""
     if extents:
         digest = pin_digest([{"start": row["start_lba"], "length": row["length_sec"]} for row in extents])
+    draft_guard = guard_for_volume(chosen) if chosen else None
     return {
         "ref": chosen,
         "volume": vol,
@@ -88,6 +90,7 @@ def snapshot(ref: str = "") -> dict[str, Any]:
         "layout": layout,
         "pin": digest,
         "readiness": promote_gate(flags),
+        "draft_guard": draft_guard,
         "flags": {
             "found": flags.get("found"),
             "volume_ready": flags.get("volume_ready"),
@@ -96,6 +99,13 @@ def snapshot(ref: str = "") -> dict[str, Any]:
             "journal_committed": flags.get("journal_committed"),
             "scrub_match": flags.get("scrub_match"),
             "snap_pinned": flags.get("snap_pinned"),
+            "volume_status": str((vol or {}).get("status") or ""),
+            "draft": bool(draft_guard and draft_guard.get("draft")),
+            "lamp": (draft_guard or {}).get("lamp") or "",
+            "lamp_text": (draft_guard or {}).get("lamp_text") or "",
+            "write_allowed": bool(draft_guard and draft_guard.get("write_allowed")),
+            "reject_code": (draft_guard or {}).get("reject_code") or "",
+            "reason": (draft_guard or {}).get("reason") or "",
         },
     }
 

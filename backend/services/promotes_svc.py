@@ -7,19 +7,24 @@ from typing import Any
 
 from db import audit, connect, now_iso
 from services.policy import validate_status
+from services.draft_guard import key_lock, guard_for_snap
+
+_PROMOTE_KEY = "promote:snap:"
+
+
+def _guard_promotion(snap_code: str) -> dict[str, Any]:
+    """升正写口的唯一裁决：草稿键直接给出冒升拒因，其余按映射门六项。"""
+    guard = guard_for_snap(str(snap_code or ""))
+    if not guard.get("ready"):
+        raise ValueError(str(guard.get("reason") or "升正被挡住"))
+    return guard
+
 
 def domain_guard(data: dict[str, Any]) -> dict[str, Any]:
-    """只有快照所属卷的区段、打洞、日志、扫描和钉住都齐，才允许写成已升正。"""
+    """只有快照所属卷已脱离草稿、六项链路齐，才允许写成已升正。"""
     if str(data.get("status") or "") != "已升正":
         return data
-    from services.map_core import promote_gate
-    from services.map_gate import flags_for_snap
-    flags = flags_for_snap(str(data.get("snap_code") or ""))
-    if not flags.get("found"):
-        raise ValueError("快照不存在")
-    gate = promote_gate(flags)
-    if not gate.get("ready"):
-        raise ValueError("升正被挡住")
+    _guard_promotion(str(data.get("snap_code") or ""))
     return data
 
 
@@ -35,11 +40,9 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
-    data = dict(payload or {})
+def _prepare_row(data: dict[str, Any], actor: str) -> dict[str, Any]:
     data.setdefault("status", "草稿")
     data.setdefault("note", "")
-    data = domain_guard(data)
     validate_status("promote_sign", str(data.get("status") or ""))
     for key in ['promo_code', 'snap_code', 'signer', 'gate_note']:
         if data.get(key) in (None, ""):
@@ -47,18 +50,71 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or "system"
-    cols = ['promo_code', 'snap_code', 'signer', 'gate_note', 'status', 'note', 'actor', 'created_at', 'updated_at']
-    values = [data.get(c) for c in cols]
-    placeholders = ", ".join("?" for _ in cols)
-    with connect() as conn:
-        try:
-            cur = conn.execute(
-                "INSERT INTO promote_sign (" + ", ".join(cols) + ") VALUES (" + placeholders + ")",
-                values,
-            )
-            item_id = int(cur.lastrowid)
-        except sqlite3.IntegrityError as exc:
-            raise ValueError("编号已存在") from exc
+    return data
+
+
+_COLS = ['promo_code', 'snap_code', 'signer', 'gate_note', 'status', 'note', 'actor', 'created_at', 'updated_at']
+
+
+def _insert_row(conn: sqlite3.Connection, data: dict[str, Any]) -> int:
+    values = [data.get(c) for c in _COLS]
+    placeholders = ", ".join("?" for _ in _COLS)
+    cur = conn.execute(
+        "INSERT INTO promote_sign (" + ", ".join(_COLS) + ") VALUES (" + placeholders + ")",
+        values,
+    )
+    return int(cur.lastrowid)
+
+
+def _active_promote(conn: sqlite3.Connection, snap_code: str, exclude_id: int | None = None):
+    if exclude_id is None:
+        return conn.execute(
+            "SELECT id, promo_code FROM promote_sign WHERE snap_code=? AND status='已升正'",
+            (snap_code,),
+        ).fetchone()
+    return conn.execute(
+        "SELECT id, promo_code FROM promote_sign WHERE snap_code=? AND status='已升正' AND id<>?",
+        (snap_code, exclude_id),
+    ).fetchone()
+
+
+def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    data = _prepare_row(dict(payload or {}), actor)
+    status = str(data.get("status") or "")
+    snap_code = str(data.get("snap_code") or "")
+
+    if status == "已升正":
+        # 同键抢升串行化：进程内按键锁 + 单连接 IMMEDIATE 事务 + 部分唯一索引。
+        with key_lock(_PROMOTE_KEY + snap_code):
+            # 锁内再裁决一次，杜绝「先过闸后被另一席改状态」的窗口。
+            _guard_promotion(snap_code)
+            with connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                existed = _active_promote(conn, snap_code)
+                if existed is not None:
+                    raise ValueError(
+                        "同快照已有已升正主行 " + str(existed["promo_code"])
+                        + "，同键抢升已串行化，升正主行不得双落"
+                    )
+                try:
+                    item_id = _insert_row(conn, data)
+                except sqlite3.IntegrityError as exc:
+                    text = str(exc)
+                    if "ux_promote_one_active" in text or "unique" in text.lower():
+                        raise ValueError("同键抢升已串行化：该快照已有已升正主行，禁止双落") from exc
+                    raise ValueError("编号已存在") from exc
+        audit("promote_sign", item_id, "create", "升正放行写入", actor)
+        item = get_item(item_id)
+        if not item:
+            raise ValueError("写入后读取失败")
+        return item
+
+    # 草稿 / 待放行 / 阻断等非升正主行仍按普通写入（冒升意图可留痕，但不触升正口）。
+    try:
+        with connect() as conn:
+            item_id = _insert_row(conn, data)
+    except sqlite3.IntegrityError as exc:
+        raise ValueError("编号已存在") from exc
     audit("promote_sign", item_id, "create", "升正放行写入", actor)
     item = get_item(item_id)
     if not item:
@@ -75,12 +131,27 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
         raise ValueError("记录不存在")
 
     if status == "已升正":
-        from services.map_core import promote_gate
-        from services.map_gate import flags_for_snap
-        flags = flags_for_snap(str(old.get("snap_code") or ""))
-        gate = promote_gate(flags)
-        if not gate.get("ready"):
-            raise ValueError("升正被挡住")
+        snap_code = str(old.get("snap_code") or "")
+        with key_lock(_PROMOTE_KEY + snap_code):
+            _guard_promotion(snap_code)
+            with connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                other = _active_promote(conn, snap_code, exclude_id=item_id)
+                if other is not None:
+                    raise ValueError(
+                        "同快照已有已升正主行 " + str(other["promo_code"])
+                        + "，同键抢升已串行化，升正主行不得双落"
+                    )
+                conn.execute(
+                    "UPDATE promote_sign SET status=?, updated_at=? WHERE id=?",
+                    (status, now_iso(), item_id),
+                )
+        audit("promote_sign", item_id, "status", str(old.get("status")) + " -> " + status, actor)
+        item = get_item(item_id)
+        if not item:
+            raise ValueError("记录不存在")
+        return item
+
     with connect() as conn:
         conn.execute(
             "UPDATE promote_sign SET status=?, updated_at=? WHERE id=?",

@@ -20,13 +20,28 @@
     <header class="sm-head">
       <h1>卷册登记</h1>
       <p class="muted">卷册登记 → 区段分配 → 打洞回收 → 区段日志提交 → 校验扫描 → 快照钉 → 升正放行</p>
-      <p>这一页登记「卷册登记」。表里能看到当前状态，映射员可以写入；只读账号按钮是灰的。</p>
+      <p>这一页登记「卷册登记」。草稿卷在列表里亮<strong>草稿禁入灯</strong>；只有完成草稿升映射、主档转为已登记后，同一键才改亮可推进绿灯。</p>
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
+    <div id="traffic-health-bar" class="traffic-bar traffic-pending" data-state="pending">切流健康条 · 检测中…</div>
     <section class="card">
       <div class="card-head"><h2>在册数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
+    </section>
+    <section class="card card-guard" id="draft-guard-card" data-testid="volumes-draft-guard">
+      <div class="card-head">
+        <h2>草稿禁入灯 · 卷册主档对账</h2>
+        <div class="row">
+          <label>卷册编号<input id="guard-ref" value="VOL-DRAFT" /></label>
+          <button type="button" id="btn-guard">读灯</button>
+        </div>
+      </div>
+      <div id="guard-lamp" class="guard-lamp"></div>
+      <div id="guard-banner" class="guard-banner"></div>
+      <div id="guard-checks"></div>
+      <div id="reconcile-box" class="reconcile-box" data-testid="volumes-reconcile">对账加载中…</div>
+      <p class="muted">灯态与升正放行详情、快照钉策略卡片共读同一裁决（/api/gate/draft-guard），同一键任一时刻只亮一套灯。</p>
     </section>
     <section class="card">
       <h2>写入本工序</h2>
